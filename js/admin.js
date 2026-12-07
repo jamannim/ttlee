@@ -51,12 +51,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const telContactLink = document.getElementById('telContactLink');
   const saveDetailBtn = document.getElementById('saveDetailBtn');
   const deleteInquiryBtn = document.getElementById('deleteInquiryBtn');
+  const shareEmailBtn = document.getElementById('shareEmailBtn');
 
   // 설정 모달 요소
   const settingsModal = document.getElementById('settingsModal');
   const openSettingsBtn = document.getElementById('openSettingsBtn');
   const closeSettingsModalBtn = document.getElementById('closeSettingsModalBtn');
   const settingEmail = document.getElementById('settingEmail');
+  const settingCcEmail = document.getElementById('settingCcEmail');
   const settingSheetWebhook = document.getElementById('settingSheetWebhook');
   const saveSettingsBtn = document.getElementById('saveSettingsBtn');
   const testEmailBtn = document.getElementById('testEmailBtn');
@@ -507,25 +509,83 @@ document.addEventListener('DOMContentLoaded', () => {
   // 7. 추천 1, 2위 연동 설정 센터
   const DEFAULT_CONFIG = {
     email: 'support@ttlee.co.kr',
+    ccEmail: 'parkboss@ttlee.co.kr',
     googleSheetWebhookUrl: 'https://script.google.com/macros/s/AKfycbyKK4tk5G8qa8Va8WJHXE_KUfEITCk8O-dsVwgtXVnd1jrwskoxpdATzh6uhz447FTWjw/exec'
   };
 
+  const getEffectiveEmailConfig = () => {
+    const stored = localStorage.getItem(STORAGE_KEY_CONFIG);
+    const cfg = stored ? JSON.parse(stored) : {};
+    const email = (cfg.email && cfg.email.trim() !== '' && cfg.email !== 'jamannim@gmail.com') ? cfg.email.trim() : DEFAULT_CONFIG.email;
+    const ccEmail = (cfg.ccEmail !== undefined && cfg.ccEmail !== null) ? String(cfg.ccEmail).trim() : DEFAULT_CONFIG.ccEmail;
+    return { cfg, email, ccEmail };
+  };
+
+  const sendViaFormSubmit = async (primaryEmail, ccEmail, payload) => {
+    const ccList = (ccEmail || '')
+      .split(',')
+      .map(addr => addr.trim())
+      .filter(addr => addr && addr.toLowerCase() !== primaryEmail.toLowerCase());
+    const body = ccList.length > 0 ? { ...payload, _cc: ccList.join(',') } : payload;
+    const response = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(primaryEmail)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return response.json();
+  };
+
+  if (shareEmailBtn) {
+    shareEmailBtn.addEventListener('click', async () => {
+      if (!currentSelectedId) return;
+      const item = inquiries.find(i => i.id === currentSelectedId);
+      if (!item) return;
+
+      const { email, ccEmail } = getEffectiveEmailConfig();
+      const targetCc = ccEmail || DEFAULT_CONFIG.ccEmail;
+
+      shareEmailBtn.disabled = true;
+      shareEmailBtn.textContent = '공유 발송 중...';
+
+      try {
+        const resData = await sendViaFormSubmit(email, targetCc, {
+          _subject: `[TTLEE 문의공유] ${item.category || '제휴문의'} - ${item.name || '-'}`,
+          문의유형: item.category || '-',
+          신청자명: item.name || '-',
+          연락처: item.contact || '-',
+          문의내용: item.message || '-',
+          접수일시: item.date || '-',
+          진행상태: modalStatusSelect ? modalStatusSelect.value : (item.status || '신규 접수'),
+          관리자메모: (modalAdminMemo ? modalAdminMemo.value.trim() : item.memo) || '-'
+        });
+        if (resData && (resData.success === 'true' || resData.success === true)) {
+          showToast(`${targetCc} 메일로 문의 내역이 공유되었습니다.`);
+        } else {
+          alert(`메일 발송 응답 확인 필요: ${(resData && resData.message) || '응답 없음'}`);
+        }
+      } catch (err) {
+        alert('공유 메일 발송 중 오류가 발생했습니다: ' + err.message);
+      } finally {
+        shareEmailBtn.disabled = false;
+        shareEmailBtn.textContent = '📧 이메일 공유 발송';
+      }
+    });
+  }
+
   const loadConfig = () => {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY_CONFIG);
-      let cfg = stored ? JSON.parse(stored) : {};
-
-      // 기존 임시 이메일(jamannim@gmail.com) 캐시 시 공식 수신처(support@ttlee.co.kr)로 자동 전환
-      const effectiveEmail = (cfg.email && cfg.email.trim() !== '' && cfg.email !== 'jamannim@gmail.com') ? cfg.email : DEFAULT_CONFIG.email;
+      const { cfg, email: effectiveEmail, ccEmail: effectiveCcEmail } = getEffectiveEmailConfig();
       const effectiveSheet = (cfg.googleSheetWebhookUrl && cfg.googleSheetWebhookUrl.trim() !== '') ? cfg.googleSheetWebhookUrl : DEFAULT_CONFIG.googleSheetWebhookUrl;
 
       if (settingEmail) settingEmail.value = effectiveEmail;
+      if (settingCcEmail) settingCcEmail.value = effectiveCcEmail;
       if (settingSheetWebhook) settingSheetWebhook.value = effectiveSheet;
 
       // 브라우저 저장소에 동기화
       localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify({
         ...cfg,
         email: effectiveEmail,
+        ccEmail: effectiveCcEmail,
         googleSheetWebhookUrl: effectiveSheet
       }));
     } catch (err) {
@@ -564,6 +624,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  if (settingCcEmail) {
+    settingCcEmail.addEventListener('input', () => {
+      const cfg = JSON.parse(localStorage.getItem(STORAGE_KEY_CONFIG) || '{}');
+      cfg.ccEmail = settingCcEmail.value.trim();
+      localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(cfg));
+    });
+  }
+
   // 구글 시트 URL 입력 감지 및 실시간 유효성 경고 + 자동 저장
   const sheetUrlWarning = document.getElementById('sheetUrlWarning');
   if (settingSheetWebhook) {
@@ -588,6 +656,7 @@ document.addEventListener('DOMContentLoaded', () => {
     saveSettingsBtn.addEventListener('click', () => {
       const existing = JSON.parse(localStorage.getItem(STORAGE_KEY_CONFIG) || '{}');
       const emailVal = (settingEmail ? settingEmail.value.trim() : '') || DEFAULT_CONFIG.email;
+      const ccEmailVal = settingCcEmail ? settingCcEmail.value.trim() : DEFAULT_CONFIG.ccEmail;
       const sheetUrl = (settingSheetWebhook ? settingSheetWebhook.value.trim() : '') || DEFAULT_CONFIG.googleSheetWebhookUrl;
 
       if (sheetUrl && sheetUrl.includes('docs.google.com/spreadsheets')) {
@@ -597,6 +666,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const cfg = {
         ...existing,
         email: emailVal,
+        ccEmail: ccEmailVal,
         googleSheetWebhookUrl: sheetUrl
       };
       localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(cfg));
@@ -609,6 +679,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (testEmailBtn) {
     testEmailBtn.addEventListener('click', async () => {
       const email = settingEmail ? settingEmail.value.trim() : '';
+      const ccEmail = settingCcEmail ? settingCcEmail.value.trim() : DEFAULT_CONFIG.ccEmail;
 
       if (!email || !email.includes('@')) {
         alert('알림을 수신받으실 올바른 이메일 주소를 입력해주세요.\n(예: ceo@ttlee.co.kr 또는 본인 네이버/지메일)');
@@ -620,23 +691,20 @@ document.addEventListener('DOMContentLoaded', () => {
       testEmailBtn.textContent = '발송 중...';
 
       try {
-        const response = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(email)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          body: JSON.stringify({
-            _subject: '[TTLEE 테스트] 뜰레 제휴문의 알림 연동 테스트 메일',
-            보낸곳: '주식회사 뜰레(TTLEE) 고객문의 시스템',
-            수신자: email,
-            내용: '축하합니다! 주식회사 뜰레 제휴·입점 문의 알림 연동이 정상 작동합니다.'
-          })
+        await sendViaFormSubmit(email, ccEmail, {
+          _subject: '[TTLEE 테스트] 뜰레 제휴문의 알림 연동 테스트 메일',
+          보낸곳: '주식회사 뜰레(TTLEE) 고객문의 시스템',
+          주수신자: email,
+          공유수신자: ccEmail || '없음',
+          내용: '축하합니다! 주식회사 뜰레 제휴·입점 문의 알림 및 공유 연동이 정상 작동합니다.'
         });
-        await response.json();
         
         const existing = JSON.parse(localStorage.getItem(STORAGE_KEY_CONFIG) || '{}');
         existing.email = email;
+        existing.ccEmail = ccEmail;
         localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(existing));
 
-        alert('테스트 이메일이 발송되었습니다. 메일함을 확인해주세요.');
+        alert('테스트 이메일이 발송되었습니다. 수신 및 공유 메일함을 확인해주세요.');
         showToast('테스트 이메일이 발송되었습니다.');
       } catch (err) {
         alert('발송 중 통신 오류가 발생했습니다: ' + err.message);

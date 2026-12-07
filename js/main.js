@@ -454,10 +454,15 @@ document.addEventListener('DOMContentLoaded', () => {
       // 2. [추천 1위 & 2위] 설정된 이메일 및 구글 시트로 비동기 실시간 발송
       try {
         const cfg = JSON.parse(localStorage.getItem('ttlee_config') || '{}');
-        const targetEmail = (cfg.email && cfg.email.trim() !== '' && cfg.email !== 'jamannim@gmail.com') ? cfg.email : 'support@ttlee.co.kr';
+        const targetEmail = (cfg.email && cfg.email.trim() !== '' && cfg.email !== 'jamannim@gmail.com') ? cfg.email.trim() : 'support@ttlee.co.kr';
+        const rawCcEmail = (cfg.ccEmail !== undefined && cfg.ccEmail !== null) ? String(cfg.ccEmail).trim() : 'parkboss@ttlee.co.kr';
+        const ccList = rawCcEmail
+          .split(',')
+          .map(addr => addr.trim())
+          .filter(addr => addr && addr.toLowerCase() !== targetEmail.toLowerCase());
         const targetSheetWebhookUrl = cfg.googleSheetWebhookUrl || 'https://script.google.com/macros/s/AKfycbyKK4tk5G8qa8Va8WJHXE_KUfEITCk8O-dsVwgtXVnd1jrwskoxpdATzh6uhz447FTWjw/exec';
 
-        // [추천 1위] 대표님 이메일 즉시 수신 (스팸 봇 방지 허니팟 포함)
+        // [추천 1위] 대표님 이메일 즉시 수신 (공유 CC 및 스팸 봇 방지 허니팟 포함)
         if (targetEmail) {
           const emailEndpoint = cfg.emailAccessKey 
             ? 'https://api.web3forms.com/submit'
@@ -476,6 +481,7 @@ document.addEventListener('DOMContentLoaded', () => {
           } : {
             _subject: `[TTLEE 제휴문의] ${inquiryData.category} - ${inquiryData.name}`,
             _honey: '',
+            ...(ccList.length > 0 ? { _cc: ccList.join(',') } : {}),
             문의유형: inquiryData.category,
             신청자명: inquiryData.name,
             연락처: inquiryData.contact,

@@ -637,7 +637,8 @@
         <textarea id="modalAdminMemo" class="login-input" rows="3" placeholder="예: 11/5 유선 미팅 완료, 샘플 발송 요청함"></textarea>
       </div>
 
-      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px;">
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; flex-wrap: wrap;">
+        <button type="button" class="table-btn" id="shareEmailBtn" style="margin-right: auto; font-weight: 700;">📧 이메일 공유 발송</button>
         <button type="button" class="table-btn table-btn-delete" id="deleteInquiryBtn">문의 삭제</button>
         <button type="button" class="btn-header btn-primary-action" id="saveDetailBtn">변경사항 저장</button>
       </div>
@@ -664,11 +665,15 @@
           알림을 받으실 <strong>이메일 주소만 입력</strong>하시면 문의가 들어올 때마다 실시간으로 메일이 도착합니다. (별도 키 발급 불필요)
         </p>
 
-        <div style="display: flex; gap: 8px;">
-          <input type="email" id="settingEmail" class="login-input" value="support@ttlee.co.kr" placeholder="수신받을 이메일 주소 (예: support@ttlee.co.kr)">
+        <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+          <input type="email" id="settingEmail" class="login-input" value="support@ttlee.co.kr" placeholder="주 수신 이메일 주소 (예: support@ttlee.co.kr)">
           <button type="button" class="table-btn" id="testEmailBtn" style="white-space: nowrap; padding: 10px 16px; font-weight: 700;">
             📩 테스트 발송
           </button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px;">
+          <label for="settingCcEmail" style="font-size: 0.8rem; font-weight: 600; color: var(--admin-text-sub);">동시 공유 이메일 (CC · 쉼표로 복수 입력 가능)</label>
+          <input type="text" id="settingCcEmail" class="login-input" value="parkboss@ttlee.co.kr" placeholder="동시 공유받을 이메일 (예: parkboss@ttlee.co.kr)">
         </div>
       </div>
 
@@ -766,6 +771,6 @@
   <div class="admin-toast" id="adminToast"></div>
 
   <!-- 관리자 스크립트 -->
-  <script src="js/admin.js?v=20261117_02"></script>
+  <script src="js/admin.js?v=20261207_01"></script>
 </body>
 </html>
