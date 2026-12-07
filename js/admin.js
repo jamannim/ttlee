@@ -518,21 +518,71 @@ document.addEventListener('DOMContentLoaded', () => {
     const cfg = stored ? JSON.parse(stored) : {};
     const email = (cfg.email && cfg.email.trim() !== '' && cfg.email !== 'jamannim@gmail.com') ? cfg.email.trim() : DEFAULT_CONFIG.email;
     const ccEmail = (cfg.ccEmail !== undefined && cfg.ccEmail !== null) ? String(cfg.ccEmail).trim() : DEFAULT_CONFIG.ccEmail;
-    return { cfg, email, ccEmail };
+    const sheetWebhookUrl = (cfg.googleSheetWebhookUrl && cfg.googleSheetWebhookUrl.trim() !== '') ? cfg.googleSheetWebhookUrl.trim() : DEFAULT_CONFIG.googleSheetWebhookUrl;
+    return { cfg, email, ccEmail, sheetWebhookUrl };
+  };
+
+  const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  const parseCcEmails = (rawCc, primaryEmail) => {
+    const tokens = (rawCc || '').split(',').map(addr => addr.trim()).filter(Boolean);
+    const invalid = tokens.filter(addr => !EMAIL_REGEX.test(addr));
+    const valid = Array.from(new Set(
+      tokens.filter(addr => EMAIL_REGEX.test(addr) && (!primaryEmail || addr.toLowerCase() !== primaryEmail.toLowerCase()))
+    ));
+    return { valid, invalid };
   };
 
   const sendViaFormSubmit = async (primaryEmail, ccEmail, payload) => {
-    const ccList = (ccEmail || '')
-      .split(',')
-      .map(addr => addr.trim())
-      .filter(addr => addr && addr.toLowerCase() !== primaryEmail.toLowerCase());
+    const { valid: ccList } = parseCcEmails(ccEmail, primaryEmail);
     const body = ccList.length > 0 ? { ...payload, _cc: ccList.join(',') } : payload;
-    const response = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(primaryEmail)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    return response.json();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timerId = controller ? setTimeout(() => controller.abort(), 4500) : null;
+    try {
+      const response = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(primaryEmail)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(body),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (!data || (data.success !== 'true' && data.success !== true)) {
+        throw new Error((data && data.message) || 'FormSubmit 발송 실패');
+      }
+      return { data, ccList };
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
+  };
+
+  const sendInquiryNotification = async ({ primaryEmail, ccEmail, formSubmitPayload, sheetBackupPayload }) => {
+    const { valid: ccList } = parseCcEmails(ccEmail, primaryEmail);
+    try {
+      await sendViaFormSubmit(primaryEmail, ccEmail, formSubmitPayload);
+      return { channel: 'formsubmit', ccList };
+    } catch (formErr) {
+      const { sheetWebhookUrl } = getEffectiveEmailConfig();
+      const canUseSheetBackup = sheetWebhookUrl && (sheetWebhookUrl.includes('script.google.com') || sheetWebhookUrl.includes('/exec'));
+      if (!canUseSheetBackup) {
+        throw new Error('외부 메일 서버(FormSubmit) 장애 상태이며, 대체할 구글 Apps Script 웹 앱 URL이 설정되어 있지 않습니다.');
+      }
+      await fetch(sheetWebhookUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          ...sheetBackupPayload,
+          skipSheet: true,
+          sendEmail: true,
+          toEmail: primaryEmail,
+          ccEmail: ccList.join(',')
+        })
+      });
+      return { channel: 'apps-script', ccList, fallbackReason: formErr.message };
+    }
   };
 
   if (shareEmailBtn) {
@@ -543,25 +593,43 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const { email, ccEmail } = getEffectiveEmailConfig();
       const targetCc = ccEmail || DEFAULT_CONFIG.ccEmail;
+      const statusVal = modalStatusSelect ? modalStatusSelect.value : (item.status || '신규 접수');
+      const memoVal = (modalAdminMemo ? modalAdminMemo.value.trim() : item.memo) || '-';
+      const subject = `[TTLEE 문의공유] ${item.category || '제휴문의'} - ${item.name || '-'}`;
 
       shareEmailBtn.disabled = true;
       shareEmailBtn.textContent = '공유 발송 중...';
 
       try {
-        const resData = await sendViaFormSubmit(email, targetCc, {
-          _subject: `[TTLEE 문의공유] ${item.category || '제휴문의'} - ${item.name || '-'}`,
-          문의유형: item.category || '-',
-          신청자명: item.name || '-',
-          연락처: item.contact || '-',
-          문의내용: item.message || '-',
-          접수일시: item.date || '-',
-          진행상태: modalStatusSelect ? modalStatusSelect.value : (item.status || '신규 접수'),
-          관리자메모: (modalAdminMemo ? modalAdminMemo.value.trim() : item.memo) || '-'
+        const result = await sendInquiryNotification({
+          primaryEmail: email,
+          ccEmail: targetCc,
+          formSubmitPayload: {
+            _subject: subject,
+            문의유형: item.category || '-',
+            신청자명: item.name || '-',
+            연락처: item.contact || '-',
+            문의내용: item.message || '-',
+            접수일시: item.date || '-',
+            진행상태: statusVal,
+            관리자메모: memoVal
+          },
+          sheetBackupPayload: {
+            category: item.category || '-',
+            name: item.name || '-',
+            contact: item.contact || '-',
+            message: item.message || '-',
+            date: item.date || '-',
+            status: statusVal,
+            memo: memoVal,
+            emailSubject: subject
+          }
         });
-        if (resData && (resData.success === 'true' || resData.success === true)) {
-          showToast(`${targetCc} 메일로 문의 내역이 공유되었습니다.`);
+        const recipients = [email, ...result.ccList].join(', ');
+        if (result.channel === 'apps-script') {
+          showToast(`Google Apps Script 백업 채널로 발송 요청되었습니다. (${recipients})`);
         } else {
-          alert(`메일 발송 응답 확인 필요: ${(resData && resData.message) || '응답 없음'}`);
+          showToast(`${recipients} 메일로 문의 내역이 공유되었습니다.`);
         }
       } catch (err) {
         alert('공유 메일 발송 중 오류가 발생했습니다: ' + err.message);
@@ -681,9 +749,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const email = settingEmail ? settingEmail.value.trim() : '';
       const ccEmail = settingCcEmail ? settingCcEmail.value.trim() : DEFAULT_CONFIG.ccEmail;
 
-      if (!email || !email.includes('@')) {
-        alert('알림을 수신받으실 올바른 이메일 주소를 입력해주세요.\n(예: ceo@ttlee.co.kr 또는 본인 네이버/지메일)');
+      if (!EMAIL_REGEX.test(email)) {
+        alert('알림을 수신받으실 올바른 이메일 주소를 입력해주세요.\n(예: support@ttlee.co.kr)');
         if (settingEmail) settingEmail.focus();
+        return;
+      }
+
+      const { invalid: invalidCcList } = parseCcEmails(ccEmail, email);
+      if (invalidCcList.length > 0) {
+        alert(`공유 이메일(CC) 형식이 올바르지 않은 항목이 있습니다:\n${invalidCcList.join(', ')}\n\n쉼표(,)로 구분하여 정확한 이메일 주소를 입력해주세요.`);
+        if (settingCcEmail) settingCcEmail.focus();
         return;
       }
 
@@ -691,12 +766,26 @@ document.addEventListener('DOMContentLoaded', () => {
       testEmailBtn.textContent = '발송 중...';
 
       try {
-        await sendViaFormSubmit(email, ccEmail, {
-          _subject: '[TTLEE 테스트] 뜰레 제휴문의 알림 연동 테스트 메일',
-          보낸곳: '주식회사 뜰레(TTLEE) 고객문의 시스템',
-          주수신자: email,
-          공유수신자: ccEmail || '없음',
-          내용: '축하합니다! 주식회사 뜰레 제휴·입점 문의 알림 및 공유 연동이 정상 작동합니다.'
+        const subject = '[TTLEE 테스트] 뜰레 제휴문의 알림 연동 테스트 메일';
+        const result = await sendInquiryNotification({
+          primaryEmail: email,
+          ccEmail,
+          formSubmitPayload: {
+            _subject: subject,
+            보낸곳: '주식회사 뜰레(TTLEE) 고객문의 시스템',
+            주수신자: email,
+            공유수신자: ccEmail || '없음',
+            내용: '축하합니다! 주식회사 뜰레 제휴·입점 문의 알림 및 공유 연동이 정상 작동합니다.'
+          },
+          sheetBackupPayload: {
+            category: '[테스트] 이메일 알림 연동',
+            name: '주식회사 뜰레(TTLEE) 관리자 테스트',
+            contact: email,
+            message: '축하합니다! 주식회사 뜰레 제휴·입점 문의 알림 및 공유 연동이 정상 작동합니다.',
+            status: '연동 테스트',
+            emailSubject: subject,
+            emailBody: `주식회사 뜰레(TTLEE) 고객문의 시스템 테스트 메일입니다.\n\n■ 주 수신자: ${email}\n■ 공유 수신자(CC): ${parseCcEmails(ccEmail, email).valid.join(', ') || '없음'}\n■ 내용: 축하합니다! 제휴·입점 문의 알림 및 공유 연동이 정상 작동합니다.`
+          }
         });
         
         const existing = JSON.parse(localStorage.getItem(STORAGE_KEY_CONFIG) || '{}');
@@ -704,8 +793,13 @@ document.addEventListener('DOMContentLoaded', () => {
         existing.ccEmail = ccEmail;
         localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(existing));
 
-        alert('테스트 이메일이 발송되었습니다. 수신 및 공유 메일함을 확인해주세요.');
-        showToast('테스트 이메일이 발송되었습니다.');
+        if (result.channel === 'apps-script') {
+          alert('FormSubmit 외부 서버 일시 장애로 인해 Google Apps Script 백업 채널로 테스트 메일 발송을 요청했습니다.\n\n메일함에 도착하지 않았다면 하단 [구글 시트 연동 & 백업 메일 발송 코드]를 Apps Script에 1회 반영·재배포해 주세요.');
+          showToast('Google Apps Script 백업 채널로 발송 요청되었습니다.');
+        } else {
+          alert('테스트 이메일이 발송되었습니다. 수신 및 공유 메일함을 확인해주세요.');
+          showToast('테스트 이메일이 발송되었습니다.');
+        }
       } catch (err) {
         alert('발송 중 통신 오류가 발생했습니다: ' + err.message);
       } finally {
@@ -773,44 +867,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 구글 시트 Apps Script 코드 복사
+  // 구글 시트 Apps Script 코드 복사 (admin.html 단일 원본 참조)
   if (copyAppsScriptBtn) {
     copyAppsScriptBtn.addEventListener('click', () => {
-      const code = `function doPost(e) {
-  try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-    
-    // 1행이 비어있는 경우 관리자 테이블과 100% 동일한 8개 헤더 자동 생성
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(["번호", "접수일시", "문의 유형", "회사명 / 신청자", "연락처", "문의 및 제안 내용 요약", "진행 상태", "관리"]);
-    }
-    
-    var data = {};
-    if (e && e.postData && e.postData.contents) {
-      try { data = JSON.parse(e.postData.contents); } catch(err) { data = e.parameter || {}; }
-    } else if (e && e.parameter) {
-      data = e.parameter;
-    }
-    
-    var num = sheet.getLastRow(); // 1행이 헤더이므로 누적 번호 자동 계산
-    var now = Utilities.formatDate(new Date(), "Asia/Seoul", "yyyy-MM-dd HH:mm:ss");
-    var date = data.date || data.접수일시 || now;
-    var category = data.category || data.문의유형 || '-';
-    var name = data.name || data.회사명신청자 || data.신청자명 || '-';
-    var contact = data.contact || data.연락처 || '-';
-    var message = data.message || data.문의내용 || '-';
-    var status = data.status || data.진행상태 || '신규 접수';
-    var memo = data.memo || data.관리 || '-';
-    
-    // [번호 | 접수일시 | 문의 유형 | 회사명 / 신청자 | 연락처 | 문의 및 제안 내용 요약 | 진행 상태 | 관리]
-    sheet.appendRow([num, date, category, name, contact, message, status, memo]);
-    return ContentService.createTextOutput(JSON.stringify({result: "success", rowNumber: num})).setMimeType(ContentService.MimeType.JSON);
-  } catch(error) {
-    return ContentService.createTextOutput(JSON.stringify({result: "error", error: error.toString()})).setMimeType(ContentService.MimeType.JSON);
-  }
-}`;
+      const codeEl = document.getElementById('appsScriptCodeBlock');
+      const code = codeEl ? codeEl.textContent.trim() : '';
+      if (!code) return;
       navigator.clipboard.writeText(code).then(() => {
-        showToast('8개 셀 항목 100% 일치 구글 시트 스크립트 코드가 복사되었습니다.');
+        showToast('시트 적재 및 백업 메일 발송 통합 Apps Script 코드가 복사되었습니다.');
       });
     });
   }

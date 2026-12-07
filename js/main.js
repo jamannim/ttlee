@@ -456,50 +456,34 @@ document.addEventListener('DOMContentLoaded', () => {
         const cfg = JSON.parse(localStorage.getItem('ttlee_config') || '{}');
         const targetEmail = (cfg.email && cfg.email.trim() !== '' && cfg.email !== 'jamannim@gmail.com') ? cfg.email.trim() : 'support@ttlee.co.kr';
         const rawCcEmail = (cfg.ccEmail !== undefined && cfg.ccEmail !== null) ? String(cfg.ccEmail).trim() : 'parkboss@ttlee.co.kr';
-        const ccList = rawCcEmail
-          .split(',')
-          .map(addr => addr.trim())
-          .filter(addr => addr && addr.toLowerCase() !== targetEmail.toLowerCase());
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        const ccList = Array.from(new Set(
+          rawCcEmail
+            .split(',')
+            .map(addr => addr.trim())
+            .filter(addr => emailRegex.test(addr) && addr.toLowerCase() !== targetEmail.toLowerCase())
+        ));
         const targetSheetWebhookUrl = cfg.googleSheetWebhookUrl || 'https://script.google.com/macros/s/AKfycbyKK4tk5G8qa8Va8WJHXE_KUfEITCk8O-dsVwgtXVnd1jrwskoxpdATzh6uhz447FTWjw/exec';
 
-        // [추천 1위] 대표님 이메일 즉시 수신 (공유 CC 및 스팸 봇 방지 허니팟 포함)
-        if (targetEmail) {
-          const emailEndpoint = cfg.emailAccessKey 
-            ? 'https://api.web3forms.com/submit'
-            : `https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`;
+        // [추천 1위 & 2위] 이메일 우선 시도 후 구글 시트(+장애 시 백업 메일) 1회 전송
+        const emailSubject = `[TTLEE 제휴문의] ${inquiryData.category} - ${inquiryData.name}`;
+        const emailBody = [
+          '주식회사 뜰레(TTLEE) 제휴·입점 문의가 접수되었습니다.',
+          '',
+          `■ 접수일시: ${inquiryData.date}`,
+          `■ 문의유형: ${inquiryData.category}`,
+          `■ 회사명/신청자: ${inquiryData.name}`,
+          `■ 연락처: ${inquiryData.contact}`,
+          `■ 진행상태: ${inquiryData.status || '신규 접수'}`,
+          '',
+          '■ 문의내용:',
+          inquiryData.message
+        ].join('\n');
 
-          const emailPayload = cfg.emailAccessKey ? {
-            access_key: cfg.emailAccessKey,
-            subject: `[TTLEE 제휴문의] ${inquiryData.category} - ${inquiryData.name}`,
-            from_name: '주식회사 뜰레(TTLEE) 고객문의 시스템',
-            recipient_email: targetEmail,
-            inquiry_category: inquiryData.category,
-            applicant_name: inquiryData.name,
-            applicant_contact: inquiryData.contact,
-            message: inquiryData.message,
-            submitted_at: inquiryData.date
-          } : {
-            _subject: `[TTLEE 제휴문의] ${inquiryData.category} - ${inquiryData.name}`,
-            _honey: '',
-            ...(ccList.length > 0 ? { _cc: ccList.join(',') } : {}),
-            문의유형: inquiryData.category,
-            신청자명: inquiryData.name,
-            연락처: inquiryData.contact,
-            문의내용: inquiryData.message,
-            접수일시: inquiryData.date
-          };
-
-          fetch(emailEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify(emailPayload)
-          }).then(res => res.json()).then(resData => {
-            console.log('[TTLEE] 이메일 알림 발송 결과:', resData);
-          }).catch(err => console.warn('이메일 발송 비동기 통신:', err));
-        }
-
-        // [추천 2위] 구글 스프레드시트 Webhook 실시간 추가
-        if (targetSheetWebhookUrl && (targetSheetWebhookUrl.includes('script.google.com') || targetSheetWebhookUrl.includes('/exec'))) {
+        const sendSheetWithBackup = (shouldBackupEmail) => {
+          if (!targetSheetWebhookUrl || (!targetSheetWebhookUrl.includes('script.google.com') && !targetSheetWebhookUrl.includes('/exec'))) {
+            return;
+          }
           const sheetPayload = {
             category: inquiryData.category,
             name: inquiryData.name,
@@ -515,17 +499,76 @@ document.addEventListener('DOMContentLoaded', () => {
             연락처: inquiryData.contact,
             문의내용: inquiryData.message,
             진행상태: inquiryData.status || '신규 접수',
-            관리: '-'
+            관리: '-',
+            sendEmail: Boolean(shouldBackupEmail),
+            toEmail: targetEmail,
+            ccEmail: ccList.join(','),
+            emailSubject,
+            emailBody
           };
 
           fetch(targetSheetWebhookUrl, {
             method: 'POST',
             mode: 'no-cors',
+            keepalive: true,
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(sheetPayload)
           }).then(() => {
-            console.log('[TTLEE] 구글 시트 데이터 전송 요청 완료');
+            console.log('[TTLEE] 구글 시트 데이터 전송 요청 완료 (백업 메일:', Boolean(shouldBackupEmail), ')');
           }).catch(err => console.warn('구글 시트 전송 통신:', err));
+        };
+
+        if (targetEmail) {
+          const emailEndpoint = cfg.emailAccessKey 
+            ? 'https://api.web3forms.com/submit'
+            : `https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`;
+
+          const emailPayload = cfg.emailAccessKey ? {
+            access_key: cfg.emailAccessKey,
+            subject: emailSubject,
+            from_name: '주식회사 뜰레(TTLEE) 고객문의 시스템',
+            recipient_email: targetEmail,
+            inquiry_category: inquiryData.category,
+            applicant_name: inquiryData.name,
+            applicant_contact: inquiryData.contact,
+            message: inquiryData.message,
+            submitted_at: inquiryData.date
+          } : {
+            _subject: emailSubject,
+            _honey: '',
+            ...(ccList.length > 0 ? { _cc: ccList.join(',') } : {}),
+            문의유형: inquiryData.category,
+            신청자명: inquiryData.name,
+            연락처: inquiryData.contact,
+            문의내용: inquiryData.message,
+            접수일시: inquiryData.date
+          };
+
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timerId = controller ? setTimeout(() => controller.abort(), 4500) : null;
+          let emailDelivered = false;
+
+          fetch(emailEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify(emailPayload),
+            ...(controller ? { signal: controller.signal } : {})
+          })
+            .then(async res => {
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const resData = await res.json();
+              emailDelivered = Boolean(resData && (resData.success === 'true' || resData.success === true));
+              console.log('[TTLEE] 이메일 알림 발송 결과:', resData);
+            })
+            .catch(err => {
+              console.warn('이메일 직접 발송 실패(구글 시트 백업 채널로 전환):', err);
+            })
+            .finally(() => {
+              if (timerId) clearTimeout(timerId);
+              sendSheetWithBackup(!emailDelivered);
+            });
+        } else {
+          sendSheetWithBackup(false);
         }
       } catch (cfgErr) {
         console.warn('연동 설정 발송 중 예외:', cfgErr);
