@@ -1,7 +1,7 @@
 {
   "version": 2,
   "name": "ttlee-media-commerce",
-  "cleanUrls": true,
+  "cleanUrls": false,
   "trailingSlash": false,
   "rewrites": [
     {
