@@ -45,7 +45,8 @@ document.addEventListener('DOMContentLoaded', () => {
     { id: 'about', el: document.getElementById('about'), gnb: 'about' },
     { id: 'business', el: document.getElementById('business'), gnb: 'business' },
     { id: 'why', el: document.getElementById('why'), gnb: 'why' },
-    { id: 'channel', el: document.getElementById('channel'), gnb: 'partnership' },
+    { id: 'channel', el: document.getElementById('channel'), gnb: 'why' },
+    { id: 'group-buy', el: document.getElementById('group-buy'), gnb: 'group-buy' },
     { id: 'partnership', el: document.getElementById('partnership'), gnb: 'partnership' },
     { id: 'footer', el: document.getElementById('footer'), gnb: 'partnership' }
   ];
@@ -661,12 +662,287 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // 8. 공동구매 리스트 · 상세 모달 · 댓글 기능
+  // shortcut: stored in browser localStorage (~5MB limit, same-browser only); move to backend/object storage when publishing across all visitors.
+  const STORAGE_KEY_GROUP_BUYS = 'ttlee_group_buys';
+  const groupBuyGrid = document.getElementById('groupBuyGrid');
+  const groupBuyModal = document.getElementById('groupBuyModal');
+  const groupBuyCloseBtn = document.getElementById('groupBuyCloseBtn');
+  const groupBuyModalTitle = document.getElementById('groupBuyModalTitle');
+  const groupBuyModalDate = document.getElementById('groupBuyModalDate');
+  const groupBuyModalContent = document.getElementById('groupBuyModalContent');
+  const groupBuyModalImageWrap = document.getElementById('groupBuyModalImageWrap');
+  const groupBuyModalImage = document.getElementById('groupBuyModalImage');
+  const groupBuyCommentCount = document.getElementById('groupBuyCommentCount');
+  const groupBuyCommentList = document.getElementById('groupBuyCommentList');
+  const groupBuyCommentForm = document.getElementById('groupBuyCommentForm');
+  const gbCommentAuthor = document.getElementById('gbCommentAuthor');
+  const gbCommentContent = document.getElementById('gbCommentContent');
+  let activeGroupBuyId = null;
+
+  const isSafeImageSrc = (src) => {
+    if (typeof src !== 'string') return false;
+    const trimmed = src.trim();
+    return /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(trimmed) || /^https?:\/\//i.test(trimmed) || /^(\/)?images\//i.test(trimmed);
+  };
+
+  const loadGroupBuys = () => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_GROUP_BUYS);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (err) {
+      console.warn('공동구매 데이터 로드 실패:', err);
+      return [];
+    }
+  };
+
+  const saveGroupBuys = (items) => {
+    try {
+      localStorage.setItem(STORAGE_KEY_GROUP_BUYS, JSON.stringify(items));
+      return true;
+    } catch (err) {
+      console.warn('공동구매 데이터 저장 실패:', err);
+      showToast('브라우저 저장 공간이 부족하여 댓글을 저장하지 못했습니다.');
+      return false;
+    }
+  };
+
+  const renderGroupBuyComments = (item) => {
+    if (!groupBuyCommentList || !groupBuyCommentCount) return;
+    const comments = Array.isArray(item.comments) ? item.comments : [];
+    groupBuyCommentCount.textContent = String(comments.length);
+    groupBuyCommentList.replaceChildren();
+
+    if (comments.length === 0) {
+      const emptyLi = document.createElement('li');
+      emptyLi.className = 'group-buy-comment-empty';
+      emptyLi.textContent = '아직 등록된 댓글이 없습니다. 첫 번째 댓글을 남겨보세요.';
+      groupBuyCommentList.appendChild(emptyLi);
+      return;
+    }
+
+    comments.forEach(cmt => {
+      const li = document.createElement('li');
+      li.className = 'group-buy-comment-item';
+
+      const top = document.createElement('div');
+      top.className = 'group-buy-comment-top';
+
+      const authorEl = document.createElement('span');
+      authorEl.className = 'group-buy-comment-author';
+      authorEl.textContent = cmt.author || '익명';
+
+      const dateEl = document.createElement('span');
+      dateEl.className = 'group-buy-comment-date';
+      dateEl.textContent = cmt.createdAt || '';
+
+      const textEl = document.createElement('p');
+      textEl.className = 'group-buy-comment-text';
+      textEl.textContent = cmt.content || '';
+
+      top.append(authorEl, dateEl);
+      li.append(top, textEl);
+      groupBuyCommentList.appendChild(li);
+    });
+  };
+
+  const openGroupBuyModal = (itemId) => {
+    const items = loadGroupBuys();
+    const item = items.find(entry => entry.id === itemId);
+    if (!item || !groupBuyModal) return;
+
+    activeGroupBuyId = item.id;
+    if (groupBuyModalTitle) groupBuyModalTitle.textContent = item.title || '공동구매 상품';
+    if (groupBuyModalDate) groupBuyModalDate.textContent = item.createdAt || '';
+    if (groupBuyModalContent) groupBuyModalContent.textContent = item.content || '';
+
+    const detailSrc = isSafeImageSrc(item.detailImage)
+      ? item.detailImage
+      : (isSafeImageSrc(item.thumbImage) ? item.thumbImage : '');
+
+    if (groupBuyModalImageWrap && groupBuyModalImage) {
+      if (detailSrc) {
+        groupBuyModalImage.src = detailSrc;
+        groupBuyModalImage.alt = `${item.title || '공동구매'} 상세페이지 이미지`;
+        groupBuyModalImageWrap.style.display = 'block';
+      } else {
+        groupBuyModalImage.removeAttribute('src');
+        groupBuyModalImageWrap.style.display = 'none';
+      }
+    }
+
+    renderGroupBuyComments(item);
+    groupBuyModal.classList.add('active');
+    document.body.style.overflow = 'hidden';
+
+    const scrollBox = groupBuyModal.querySelector('.group-buy-modal-scroll');
+    if (scrollBox) scrollBox.scrollTop = 0;
+  };
+
+  const closeGroupBuyModal = () => {
+    if (groupBuyModal) {
+      groupBuyModal.classList.remove('active');
+      document.body.style.overflow = '';
+      activeGroupBuyId = null;
+    }
+  };
+
+  const renderGroupBuyGrid = () => {
+    if (!groupBuyGrid) return;
+    const items = loadGroupBuys();
+    groupBuyGrid.replaceChildren();
+
+    if (items.length === 0) {
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'group-buy-empty';
+
+      const heading = document.createElement('h3');
+      heading.textContent = '진행 예정 공동구매를 준비 중입니다.';
+
+      const desc = document.createElement('p');
+      desc.textContent = '관리자 페이지에서 공동구매 상품을 등록하면 이곳에 썸네일 리스트가 자동으로 표시됩니다.';
+
+      const ctaBtn = document.createElement('button');
+      ctaBtn.type = 'button';
+      ctaBtn.className = 'btn btn-secondary btn-sm';
+      ctaBtn.textContent = '입점·공구 제안하기';
+      ctaBtn.addEventListener('click', () => {
+        if (inquiryCategorySelect) inquiryCategorySelect.value = 'manufacture';
+        if (inquiryModal) {
+          inquiryModal.classList.add('active');
+          document.body.style.overflow = 'hidden';
+        }
+      });
+
+      emptyBox.append(heading, desc, ctaBtn);
+      groupBuyGrid.appendChild(emptyBox);
+      return;
+    }
+
+    items.forEach(item => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'group-buy-card';
+      card.addEventListener('click', () => openGroupBuyModal(item.id));
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'group-buy-thumb-wrap';
+
+      if (isSafeImageSrc(item.thumbImage)) {
+        const img = document.createElement('img');
+        img.className = 'group-buy-thumb-img';
+        img.src = item.thumbImage;
+        img.alt = item.title || '공동구매 썸네일';
+        img.loading = 'lazy';
+        thumbWrap.appendChild(img);
+      } else {
+        const placeholder = document.createElement('div');
+        placeholder.className = 'group-buy-thumb-placeholder';
+        placeholder.textContent = 'TTLEE GROUP BUY';
+        thumbWrap.appendChild(placeholder);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'group-buy-card-body';
+
+      const titleEl = document.createElement('h3');
+      titleEl.className = 'group-buy-card-title';
+      titleEl.textContent = item.title || '';
+
+      const descEl = document.createElement('p');
+      descEl.className = 'group-buy-card-desc';
+      descEl.textContent = item.content || '';
+
+      const footer = document.createElement('div');
+      footer.className = 'group-buy-card-footer';
+
+      const commentBadge = document.createElement('span');
+      const count = Array.isArray(item.comments) ? item.comments.length : 0;
+      commentBadge.textContent = `댓글 ${count}개`;
+
+      const cta = document.createElement('span');
+      cta.className = 'group-buy-card-cta';
+      cta.textContent = '상세보기 →';
+
+      footer.append(commentBadge, cta);
+      body.append(titleEl, descEl, footer);
+      card.append(thumbWrap, body);
+      groupBuyGrid.appendChild(card);
+    });
+  };
+
+  if (groupBuyCloseBtn) {
+    groupBuyCloseBtn.addEventListener('click', closeGroupBuyModal);
+  }
+  if (groupBuyModal) {
+    groupBuyModal.addEventListener('click', (e) => {
+      if (e.target === groupBuyModal) closeGroupBuyModal();
+    });
+  }
+
+  if (groupBuyCommentForm) {
+    groupBuyCommentForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!activeGroupBuyId) return;
+
+      const author = (gbCommentAuthor?.value || '').trim().slice(0, 30);
+      const content = (gbCommentContent?.value || '').trim().slice(0, 500);
+
+      if (!author) {
+        showToast('작성자 이름을 입력해주세요.');
+        gbCommentAuthor?.focus();
+        return;
+      }
+      if (content.length < 2) {
+        showToast('댓글 내용을 2자 이상 입력해주세요.');
+        gbCommentContent?.focus();
+        return;
+      }
+
+      const items = loadGroupBuys();
+      const targetIndex = items.findIndex(entry => entry.id === activeGroupBuyId);
+      if (targetIndex === -1) return;
+
+      if (!Array.isArray(items[targetIndex].comments)) {
+        items[targetIndex].comments = [];
+      }
+
+      items[targetIndex].comments.unshift({
+        id: 'cmt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        author,
+        content,
+        createdAt: new Date().toLocaleString('ko-KR')
+      });
+
+      if (!saveGroupBuys(items)) return;
+
+      renderGroupBuyComments(items[targetIndex]);
+      renderGroupBuyGrid();
+      groupBuyCommentForm.reset();
+      showToast('댓글이 등록되었습니다.');
+    });
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_KEY_GROUP_BUYS) {
+      renderGroupBuyGrid();
+      if (activeGroupBuyId && groupBuyModal?.classList.contains('active')) {
+        const updated = loadGroupBuys().find(entry => entry.id === activeGroupBuyId);
+        if (updated) renderGroupBuyComments(updated);
+      }
+    }
+  });
+
+  renderGroupBuyGrid();
+
   // ESC 키 누르면 모든 모달 닫기
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeVideoModal();
       closeInquiryModal();
       closePolicyModal();
+      closeGroupBuyModal();
     }
   });
 });

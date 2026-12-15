@@ -92,7 +92,7 @@
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   
   <!-- 메인 스타일시트 -->
-  <link rel="stylesheet" href="css/style.css?v=20261117_02">
+  <link rel="stylesheet" href="css/style.css?v=20261215_01">
 
   <!-- 거대 공백 완전 제거 및 반응형 UI/UX 정합성 보장 (캐시 무관 즉시 강제 적용) -->
   <style id="custom-layout-fix">
@@ -128,6 +128,7 @@
       .about-section,
       .business-section,
       .channel-section,
+      .group-buy-section,
       .partnership-section {
         min-height: auto !important;
         display: block !important;
@@ -556,6 +557,7 @@
       .about-section,
       .business-section,
       .channel-section,
+      .group-buy-section,
       .partnership-section {
         padding-top: 40px !important;
         padding-bottom: 44px !important;
@@ -906,6 +908,7 @@
           <li><a href="#about" class="nav-link">회사 소개</a></li>
           <li><a href="#business" class="nav-link">사업 영역</a></li>
           <li><a href="#why" class="nav-link">핵심 가치</a></li>
+          <li><a href="#group-buy" class="nav-link">공동구매</a></li>
           <li><a href="#partnership" class="nav-link">파트너쉽</a></li>
         </ul>
       </nav>
@@ -1484,6 +1487,21 @@
     </div>
   </section>
 
+  <!-- ==================== SECTION 05-2: GROUP BUY (공동구매) ==================== -->
+  <section class="group-buy-section" id="group-buy">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">GROUP BUY</span>
+        <h2>박대장이 엄선한 <span class="highlight-red">공동구매</span> 라인업</h2>
+        <p>직접 사용·검증한 상품의 상세 구성과 혜택을 확인하고 의견을 남겨보세요.</p>
+      </div>
+
+      <div class="group-buy-grid" id="groupBuyGrid">
+        <!-- js/main.js에서 렌더링 -->
+      </div>
+    </div>
+  </section>
+
   <!-- ==================== SECTION 06: PARTNERSHIP ==================== -->
   <section class="partnership-section" id="partnership">
     <div class="container">
@@ -2029,10 +2047,52 @@
     </div>
   </div>
 
+  <!-- ==================== 공동구매 상세 페이지 & 댓글 모달 ==================== -->
+  <div class="modal-overlay" id="groupBuyModal" role="dialog" aria-modal="true" aria-labelledby="groupBuyModalTitle">
+    <div class="modal-box group-buy-modal-box">
+      <button type="button" class="modal-close-btn" id="groupBuyCloseBtn" aria-label="닫기">&times;</button>
+
+      <div class="group-buy-modal-header">
+        <div class="group-buy-modal-meta-row">
+          <span class="section-badge" style="margin-bottom: 0;">GROUP BUY</span>
+          <span class="group-buy-modal-date" id="groupBuyModalDate"></span>
+        </div>
+        <h3 id="groupBuyModalTitle">공동구매 상품명</h3>
+        <p class="group-buy-modal-content" id="groupBuyModalContent"></p>
+      </div>
+
+      <div class="group-buy-modal-scroll">
+        <div class="group-buy-detail-image-wrap" id="groupBuyModalImageWrap">
+          <img id="groupBuyModalImage" src="" alt="공동구매 상세페이지 이미지" class="group-buy-detail-image">
+        </div>
+
+        <div class="group-buy-comments-section">
+          <div class="group-buy-comments-header">
+            <h4>댓글 <span id="groupBuyCommentCount">0</span></h4>
+          </div>
+
+          <form id="groupBuyCommentForm" class="group-buy-comment-form">
+            <div class="group-buy-comment-inputs">
+              <input type="text" id="gbCommentAuthor" class="form-input" placeholder="작성자 이름 / 닉네임" maxlength="30" required>
+              <textarea id="gbCommentContent" class="form-textarea" rows="2" placeholder="상품에 대한 궁금한 점이나 기대평을 남겨주세요." maxlength="500" required></textarea>
+            </div>
+            <div class="group-buy-comment-submit-row">
+              <button type="submit" class="btn btn-primary btn-sm">댓글 등록하기</button>
+            </div>
+          </form>
+
+          <ul class="group-buy-comment-list" id="groupBuyCommentList">
+            <!-- js/main.js에서 렌더링 -->
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 토스트 알림 메시지 -->
   <div class="toast-notice" id="toastNotice"></div>
 
   <!-- 메인 스크립트 -->
-  <script src="js/main.js?v=20261207_03"></script>
+  <script src="js/main.js?v=20261215_01"></script>
 </body>
 </html>

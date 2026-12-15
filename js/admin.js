@@ -926,10 +926,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ESC 키 모달 닫기
+  const gbCommentsModal = document.getElementById('gbCommentsModal');
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (detailModal) detailModal.classList.remove('active');
       if (settingsModal) settingsModal.classList.remove('active');
+      if (gbCommentsModal) gbCommentsModal.classList.remove('active');
     }
   });
 
@@ -958,27 +960,22 @@ document.addEventListener('DOMContentLoaded', () => {
     { id: 5, url: 'https://m.etnews.com/ttlee_commerce', anchor: '미디어 커머스 뜰레 공식 런칭 보도', type: 'DoFollow', status: 'Active (200 OK)', date: '2026-11-12' }
   ];
 
-  // 1. 최상위 탭 전환 (제휴문의 vs OpenSEO)
-  const tabInquiriesNav = document.getElementById('tabInquiriesNav');
-  const tabOpenSEONav = document.getElementById('tabOpenSEONav');
-  const panelInquiries = document.getElementById('panelInquiries');
-  const panelOpenSEO = document.getElementById('panelOpenSEO');
+  // 1. 최상위 탭 전환 (제휴문의 / OpenSEO / 공동구매)
+  const adminNavTabs = [
+    { btn: document.getElementById('tabInquiriesNav'), panel: document.getElementById('panelInquiries') },
+    { btn: document.getElementById('tabOpenSEONav'), panel: document.getElementById('panelOpenSEO') },
+    { btn: document.getElementById('tabGroupBuyNav'), panel: document.getElementById('panelGroupBuy') }
+  ];
 
-  if (tabInquiriesNav && tabOpenSEONav) {
-    tabInquiriesNav.addEventListener('click', () => {
-      tabInquiriesNav.classList.add('active');
-      tabOpenSEONav.classList.remove('active');
-      if (panelInquiries) panelInquiries.style.display = 'block';
-      if (panelOpenSEO) panelOpenSEO.style.display = 'none';
+  adminNavTabs.forEach((target) => {
+    if (!target.btn) return;
+    target.btn.addEventListener('click', () => {
+      adminNavTabs.forEach((item) => {
+        if (item.btn) item.btn.classList.toggle('active', item === target);
+        if (item.panel) item.panel.style.display = (item === target) ? 'block' : 'none';
+      });
     });
-
-    tabOpenSEONav.addEventListener('click', () => {
-      tabOpenSEONav.classList.add('active');
-      tabInquiriesNav.classList.remove('active');
-      if (panelInquiries) panelInquiries.style.display = 'none';
-      if (panelOpenSEO) panelOpenSEO.style.display = 'block';
-    });
-  }
+  });
 
   // 2. OpenSEO 내부 서브탭 전환
   const openseoTabBtns = document.querySelectorAll('.openseo-tab-btn');
@@ -1240,9 +1237,357 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  /* ==========================================================================
+     공동구매 상품 및 상세페이지 · 댓글 관리 로직
+     ========================================================================== */
+  // shortcut: stored in browser localStorage (~5MB limit, same-browser only); move to backend/object storage when publishing across all visitors.
+  const STORAGE_KEY_GROUP_BUYS = 'ttlee_group_buys';
+  const groupBuyAdminForm = document.getElementById('groupBuyAdminForm');
+  const gbFormHeading = document.getElementById('gbFormHeading');
+  const gbEditIdInput = document.getElementById('gbEditId');
+  const gbTitleInput = document.getElementById('gbTitleInput');
+  const gbContentInput = document.getElementById('gbContentInput');
+  const gbThumbFile = document.getElementById('gbThumbFile');
+  const gbThumbPreviewWrap = document.getElementById('gbThumbPreviewWrap');
+  const gbThumbPreview = document.getElementById('gbThumbPreview');
+  const gbThumbClearBtn = document.getElementById('gbThumbClearBtn');
+  const gbDetailFile = document.getElementById('gbDetailFile');
+  const gbDetailPreviewWrap = document.getElementById('gbDetailPreviewWrap');
+  const gbDetailPreview = document.getElementById('gbDetailPreview');
+  const gbDetailClearBtn = document.getElementById('gbDetailClearBtn');
+  const gbSaveBtn = document.getElementById('gbSaveBtn');
+  const gbCancelEditBtn = document.getElementById('gbCancelEditBtn');
+  const groupBuyTableBody = document.getElementById('groupBuyTableBody');
+  const groupBuyEmptyState = document.getElementById('groupBuyEmptyState');
+  const groupBuyListCountBadge = document.getElementById('groupBuyListCountBadge');
+  const navGroupBuyCountBadge = document.getElementById('navGroupBuyCountBadge');
+  const closeGbCommentsModalBtn = document.getElementById('closeGbCommentsModalBtn');
+  const gbCommentsModalTitle = document.getElementById('gbCommentsModalTitle');
+  const gbCommentsModalList = document.getElementById('gbCommentsModalList');
+
+  let pendingThumbData = '';
+  let pendingDetailData = '';
+  let activeCommentsItemId = null;
+
+  const isSafeImageSrc = (src) => {
+    if (typeof src !== 'string') return false;
+    const trimmed = src.trim();
+    return /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(trimmed) || /^https?:\/\//i.test(trimmed) || /^(\/)?images\//i.test(trimmed);
+  };
+
+  const getGroupBuys = () => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_GROUP_BUYS);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const saveGroupBuys = (list) => {
+    try {
+      localStorage.setItem(STORAGE_KEY_GROUP_BUYS, JSON.stringify(list));
+      return true;
+    } catch (err) {
+      console.error('공동구매 저장 오류:', err);
+      alert('이미지 용량이 브라우저 저장소 한도(약 5MB)를 초과했습니다. 이미지 크기나 개수를 줄여주세요.');
+      return false;
+    }
+  };
+
+  const processImageUpload = (file, maxWidth, maxHeight) => {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type.startsWith('image/')) {
+        reject(new Error('이미지 파일(JPG, PNG, WEBP 등)만 업로드할 수 있습니다.'));
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('파일을 읽는 중 오류가 발생했습니다.'));
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        if (file.size <= 150 * 1024 && isSafeImageSrc(dataUrl)) {
+          resolve(dataUrl);
+          return;
+        }
+
+        const img = new Image();
+        img.onerror = () => reject(new Error('이미지를 불러올 수 없습니다.'));
+        img.onload = () => {
+          const scale = Math.min(1, maxWidth / img.width, maxHeight / img.height);
+          const targetW = Math.max(1, Math.round(img.width * scale));
+          const targetH = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(dataUrl);
+            return;
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const setImagePreview = (kind, dataUrl) => {
+    const isThumb = kind === 'thumb';
+    const previewWrap = isThumb ? gbThumbPreviewWrap : gbDetailPreviewWrap;
+    const previewImg = isThumb ? gbThumbPreview : gbDetailPreview;
+    const fileInput = isThumb ? gbThumbFile : gbDetailFile;
+
+    if (isThumb) pendingThumbData = dataUrl;
+    else pendingDetailData = dataUrl;
+
+    if (dataUrl && isSafeImageSrc(dataUrl)) {
+      if (previewImg) previewImg.src = dataUrl;
+      if (previewWrap) previewWrap.style.display = 'flex';
+    } else {
+      if (previewImg) previewImg.removeAttribute('src');
+      if (previewWrap) previewWrap.style.display = 'none';
+      if (fileInput) fileInput.value = '';
+    }
+  };
+
+  const resetGroupBuyForm = () => {
+    if (groupBuyAdminForm) groupBuyAdminForm.reset();
+    if (gbEditIdInput) gbEditIdInput.value = '';
+    if (gbFormHeading) gbFormHeading.textContent = '새 공동구매 등록';
+    if (gbSaveBtn) gbSaveBtn.textContent = '공동구매 등록하기';
+    if (gbCancelEditBtn) gbCancelEditBtn.style.display = 'none';
+    setImagePreview('thumb', '');
+    setImagePreview('detail', '');
+  };
+
+  const bindUploadInput = (inputEl, kind, maxWidth, maxHeight) => {
+    if (!inputEl) return;
+    inputEl.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const optimized = await processImageUpload(file, maxWidth, maxHeight);
+        setImagePreview(kind, optimized);
+      } catch (err) {
+        alert(err.message || '이미지 처리에 실패했습니다.');
+        inputEl.value = '';
+      }
+    });
+  };
+
+  bindUploadInput(gbThumbFile, 'thumb', 720, 720);
+  bindUploadInput(gbDetailFile, 'detail', 960, 8000);
+
+  if (gbThumbClearBtn) gbThumbClearBtn.addEventListener('click', () => setImagePreview('thumb', ''));
+  if (gbDetailClearBtn) gbDetailClearBtn.addEventListener('click', () => setImagePreview('detail', ''));
+  if (gbCancelEditBtn) gbCancelEditBtn.addEventListener('click', resetGroupBuyForm);
+
+  const renderAdminGroupBuys = () => {
+    const list = getGroupBuys();
+    const countLabel = `${list.length}건`;
+    if (groupBuyListCountBadge) groupBuyListCountBadge.textContent = countLabel;
+    if (navGroupBuyCountBadge) navGroupBuyCountBadge.textContent = countLabel;
+    if (!groupBuyTableBody) return;
+
+    groupBuyTableBody.innerHTML = '';
+    if (list.length === 0) {
+      if (groupBuyEmptyState) groupBuyEmptyState.style.display = 'block';
+      return;
+    }
+    if (groupBuyEmptyState) groupBuyEmptyState.style.display = 'none';
+
+    groupBuyTableBody.innerHTML = list.map((item, idx) => {
+      const commentCount = Array.isArray(item.comments) ? item.comments.length : 0;
+      const thumbHtml = isSafeImageSrc(item.thumbImage)
+        ? `<img src="${item.thumbImage}" alt="${escapeHtml(item.title)}" class="gb-table-thumb">`
+        : '<div class="gb-table-thumb" style="display:flex;align-items:center;justify-content:center;font-size:0.7rem;color:#9CA3AF;">없음</div>';
+
+      return `
+        <tr>
+          <td style="font-weight: 700; color: #6B7280;">${list.length - idx}</td>
+          <td>${thumbHtml}</td>
+          <td>
+            <div style="font-weight: 700; color: var(--admin-text-main); margin-bottom: 4px;">${escapeHtml(item.title)}</div>
+            <div style="font-size: 0.825rem; color: var(--admin-text-sub); max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.content)}</div>
+          </td>
+          <td>
+            <button type="button" class="table-btn gb-comments-btn" data-id="${escapeHtml(item.id)}">댓글 ${commentCount}개</button>
+          </td>
+          <td style="font-size: 0.825rem; color: var(--admin-text-sub);">${escapeHtml(item.createdAt || '-')}</td>
+          <td style="text-align: center;">
+            <div style="display: inline-flex; gap: 6px;">
+              <button type="button" class="table-btn gb-edit-btn" data-id="${escapeHtml(item.id)}">수정</button>
+              <button type="button" class="table-btn table-btn-delete gb-delete-btn" data-id="${escapeHtml(item.id)}">삭제</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  };
+
+  const renderGbCommentsModal = (itemId) => {
+    const item = getGroupBuys().find(entry => entry.id === itemId);
+    if (!item || !gbCommentsModal || !gbCommentsModalList) return;
+    activeCommentsItemId = item.id;
+    if (gbCommentsModalTitle) gbCommentsModalTitle.textContent = `댓글 관리 · ${item.title || ''}`;
+
+    const comments = Array.isArray(item.comments) ? item.comments : [];
+    if (comments.length === 0) {
+      gbCommentsModalList.innerHTML = '<div style="text-align:center;padding:24px;color:var(--admin-text-sub);font-size:0.9rem;">등록된 댓글이 없습니다.</div>';
+    } else {
+      gbCommentsModalList.innerHTML = comments.map(cmt => `
+        <div class="gb-admin-comment-item">
+          <div style="min-width:0;flex:1;">
+            <div class="gb-admin-comment-meta">${escapeHtml(cmt.author || '익명')}<span>${escapeHtml(cmt.createdAt || '')}</span></div>
+            <div class="gb-admin-comment-body">${escapeHtml(cmt.content || '')}</div>
+          </div>
+          <button type="button" class="table-btn table-btn-delete gb-comment-del-btn" data-comment-id="${escapeHtml(cmt.id)}" style="flex-shrink:0;">삭제</button>
+        </div>
+      `).join('');
+    }
+    gbCommentsModal.classList.add('active');
+  };
+
+  if (groupBuyAdminForm) {
+    groupBuyAdminForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const title = (gbTitleInput?.value || '').trim().slice(0, 100);
+      const content = (gbContentInput?.value || '').trim().slice(0, 2000);
+      const editId = (gbEditIdInput?.value || '').trim();
+
+      if (!title) {
+        alert('공동구매 제목을 입력해주세요.');
+        gbTitleInput?.focus();
+        return;
+      }
+      if (!content) {
+        alert('공동구매 내용을 입력해주세요.');
+        gbContentInput?.focus();
+        return;
+      }
+      if (!pendingThumbData || !isSafeImageSrc(pendingThumbData)) {
+        alert('리스트 썸네일 이미지를 업로드해주세요.');
+        gbThumbFile?.focus();
+        return;
+      }
+      if (!pendingDetailData || !isSafeImageSrc(pendingDetailData)) {
+        alert('상세페이지 이미지를 업로드해주세요.');
+        gbDetailFile?.focus();
+        return;
+      }
+
+      const list = getGroupBuys();
+      if (editId) {
+        const idx = list.findIndex(item => item.id === editId);
+        if (idx !== -1) {
+          list[idx] = {
+            ...list[idx],
+            title,
+            content,
+            thumbImage: pendingThumbData,
+            detailImage: pendingDetailData
+          };
+        }
+      } else {
+        list.unshift({
+          id: 'gb_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+          title,
+          content,
+          thumbImage: pendingThumbData,
+          detailImage: pendingDetailData,
+          createdAt: new Date().toLocaleString('ko-KR'),
+          comments: []
+        });
+      }
+
+      if (!saveGroupBuys(list)) return;
+      renderAdminGroupBuys();
+      resetGroupBuyForm();
+      showToast(editId ? '공동구매 상품이 수정되었습니다.' : '새 공동구매 상품이 등록되었습니다.');
+    });
+  }
+
+  if (groupBuyTableBody) {
+    groupBuyTableBody.addEventListener('click', (e) => {
+      const editBtn = e.target.closest('.gb-edit-btn');
+      if (editBtn) {
+        const item = getGroupBuys().find(entry => entry.id === editBtn.dataset.id);
+        if (!item) return;
+        if (gbEditIdInput) gbEditIdInput.value = item.id;
+        if (gbTitleInput) gbTitleInput.value = item.title || '';
+        if (gbContentInput) gbContentInput.value = item.content || '';
+        setImagePreview('thumb', item.thumbImage || '');
+        setImagePreview('detail', item.detailImage || '');
+        if (gbFormHeading) gbFormHeading.textContent = '공동구매 상품 수정';
+        if (gbSaveBtn) gbSaveBtn.textContent = '수정사항 저장하기';
+        if (gbCancelEditBtn) gbCancelEditBtn.style.display = 'inline-flex';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      const delBtn = e.target.closest('.gb-delete-btn');
+      if (delBtn) {
+        if (!confirm('이 공동구매 상품과 등록된 댓글을 모두 삭제하시겠습니까?')) return;
+        const list = getGroupBuys().filter(entry => entry.id !== delBtn.dataset.id);
+        if (!saveGroupBuys(list)) return;
+        if (gbEditIdInput?.value === delBtn.dataset.id) resetGroupBuyForm();
+        renderAdminGroupBuys();
+        showToast('공동구매 상품이 삭제되었습니다.');
+        return;
+      }
+
+      const commentsBtn = e.target.closest('.gb-comments-btn');
+      if (commentsBtn) {
+        renderGbCommentsModal(commentsBtn.dataset.id);
+      }
+    });
+  }
+
+  if (gbCommentsModalList) {
+    gbCommentsModalList.addEventListener('click', (e) => {
+      const delCmtBtn = e.target.closest('.gb-comment-del-btn');
+      if (!delCmtBtn || !activeCommentsItemId) return;
+      if (!confirm('이 댓글을 삭제하시겠습니까?')) return;
+
+      const list = getGroupBuys();
+      const idx = list.findIndex(entry => entry.id === activeCommentsItemId);
+      if (idx === -1) return;
+
+      list[idx].comments = (list[idx].comments || []).filter(c => c.id !== delCmtBtn.dataset.commentId);
+      if (!saveGroupBuys(list)) return;
+
+      renderAdminGroupBuys();
+      renderGbCommentsModal(activeCommentsItemId);
+      showToast('댓글이 삭제되었습니다.');
+    });
+  }
+
+  if (closeGbCommentsModalBtn && gbCommentsModal) {
+    closeGbCommentsModalBtn.addEventListener('click', () => gbCommentsModal.classList.remove('active'));
+    gbCommentsModal.addEventListener('click', (e) => {
+      if (e.target === gbCommentsModal) gbCommentsModal.classList.remove('active');
+    });
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_KEY_GROUP_BUYS) {
+      renderAdminGroupBuys();
+      if (activeCommentsItemId && gbCommentsModal?.classList.contains('active')) {
+        renderGbCommentsModal(activeCommentsItemId);
+      }
+    }
+  });
+
   // 초기 렌더링 호출
   renderKeywords();
   renderBacklinks();
+  renderAdminGroupBuys();
 
   // 실행 시작
   checkAuth();
